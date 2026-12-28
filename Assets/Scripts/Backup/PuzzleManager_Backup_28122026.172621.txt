@@ -1,0 +1,349 @@
+
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
+using UnityEngine.InputSystem;
+using TMPro;
+
+public class PuzzleManager : MonoBehaviour
+{
+    public static PuzzleManager Instance { get; private set; }
+
+    [Header("Level Roots")]
+    [SerializeField] private GameObject level1Root;
+    [SerializeField] private GameObject level2Root;
+
+    [Header("References")]
+    [SerializeField] private LivesManager livesManager;
+    [SerializeField] private GameObject gameOverPanel;
+    [SerializeField] private GameObject levelCompletePanel;
+    [SerializeField] private TMP_Text levelText;
+
+    [Header("Detection")]
+    [SerializeField] private float raycastDistance = 100f;
+    [SerializeField] private float collisionCheckRadius = 0.12f;
+    [SerializeField] private float collisionCheckSpacing = 0.1f;
+
+    private int currentLevel = 1;
+    private int remainingArrows;
+    private bool levelCompleted;
+    private bool gameOver;
+
+    private GameObject ActiveLevelRoot =>
+        currentLevel == 1 ? level1Root : level2Root;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetInstance()
+    {
+        Instance = null;
+    }
+
+    private void Awake()
+    {
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        Instance = this;
+
+        currentLevel = PlayerPrefs.GetInt("CurrentLevel", 1);
+
+        if (currentLevel < 1 || currentLevel > 2)
+            currentLevel = 1;
+
+        if (level1Root != null)
+            level1Root.SetActive(currentLevel == 1);
+
+        if (level2Root != null)
+            level2Root.SetActive(currentLevel == 2);
+    }
+
+    private void OnEnable()
+    {
+        if (livesManager != null)
+            livesManager.OnGameOver += HandleGameOver;
+    }
+
+    private void OnDisable()
+    {
+        if (livesManager != null)
+            livesManager.OnGameOver -= HandleGameOver;
+    }
+
+    private void Start()
+    {
+        if (gameOverPanel != null)
+            gameOverPanel.SetActive(false);
+
+        if (levelCompletePanel != null)
+            levelCompletePanel.SetActive(false);
+
+        UpdateLevelText();
+        CountArrows();
+
+        Debug.Log("Starting Level " + currentLevel);
+        Debug.Log("Path arrows on board: " + remainingArrows);
+
+        if (remainingArrows == 0)
+            Debug.LogWarning("No PathArrow objects found!");
+
+        if (livesManager == null)
+            Debug.LogWarning("LivesManager reference is missing!");
+    }
+
+    private void UpdateLevelText()
+    {
+        if (levelText != null)
+            levelText.text = "LEVEL " + currentLevel;
+    }
+
+    private void CountArrows()
+    {
+        if (ActiveLevelRoot == null)
+        {
+            remainingArrows = 0;
+            Debug.LogError("Active level root is not assigned!");
+            return;
+        }
+
+        remainingArrows =
+            ActiveLevelRoot.GetComponentsInChildren<PathArrow>().Length;
+    }
+
+    private void Update()
+    {
+        if (levelCompleted || gameOver)
+            return;
+
+        if (Mouse.current != null &&
+            Mouse.current.leftButton.wasPressedThisFrame)
+        {
+            if (EventSystem.current != null &&
+                EventSystem.current.IsPointerOverGameObject())
+                return;
+
+            TrySelectArrow();
+        }
+    }
+
+    private void TrySelectArrow()
+    {
+        Camera mainCamera = Camera.main;
+
+        if (mainCamera == null || Mouse.current == null)
+            return;
+
+        Vector2 mousePosition = Mouse.current.position.ReadValue();
+
+        Vector3 worldPosition =
+            mainCamera.ScreenToWorldPoint(mousePosition);
+
+        Collider2D[] hits = Physics2D.OverlapPointAll(
+            new Vector2(worldPosition.x, worldPosition.y)
+        );
+
+        foreach (Collider2D hit in hits)
+        {
+            PathArrow arrow = hit.GetComponentInParent<PathArrow>();
+
+            if (arrow != null)
+            {
+                TryMoveArrow(arrow);
+                return;
+            }
+        }
+    }
+
+    public void TryMoveArrow(PathArrow arrow)
+    {
+        if (arrow == null || arrow.IsMoving ||
+            levelCompleted || gameOver)
+            return;
+
+        if (IsPathBlocked(arrow))
+        {
+            Debug.Log("Path blocked!");
+
+            arrow.PlayBlockedAnimation();
+
+            if (livesManager != null)
+                livesManager.LoseLife();
+
+            return;
+        }
+
+        Debug.Log("Path clear! Arrow exiting.");
+
+        arrow.StartExitAnimation(ArrowCleared);
+    }
+
+    private bool IsPathBlocked(PathArrow arrow)
+    {
+        EdgeCollider2D pathCollider =
+            arrow.GetComponent<EdgeCollider2D>();
+
+        if (pathCollider == null)
+            return false;
+
+        Vector2[] points = pathCollider.points;
+
+        for (int i = 0; i < points.Length - 1; i++)
+        {
+            Vector2 start = arrow.transform.TransformPoint(points[i]);
+            Vector2 end = arrow.transform.TransformPoint(points[i + 1]);
+
+            float distance = Vector2.Distance(start, end);
+
+            int steps = Mathf.Max(
+                1,
+                Mathf.CeilToInt(distance / collisionCheckSpacing)
+            );
+
+            for (int j = 0; j <= steps; j++)
+            {
+                Vector2 sample = Vector2.Lerp(
+                    start,
+                    end,
+                    (float)j / steps
+                );
+
+                Collider2D[] overlaps =
+                    Physics2D.OverlapCircleAll(
+                        sample,
+                        collisionCheckRadius
+                    );
+
+                foreach (Collider2D overlap in overlaps)
+                {
+                    PathArrow otherArrow =
+                        overlap.GetComponentInParent<PathArrow>();
+
+                    if (otherArrow != null && otherArrow != arrow)
+                        return true;
+                }
+            }
+        }
+
+        Vector2 headPosition =
+            arrow.transform.TransformPoint(points[points.Length - 1]);
+
+        Vector2 direction =
+            arrow.transform.TransformDirection(
+                arrow.DirectionVector
+            ).normalized;
+
+        RaycastHit2D[] hits = Physics2D.RaycastAll(
+            headPosition + direction * 0.1f,
+            direction,
+            raycastDistance
+        );
+
+        foreach (RaycastHit2D hit in hits)
+        {
+            PathArrow otherArrow =
+                hit.collider.GetComponentInParent<PathArrow>();
+
+            if (otherArrow != null && otherArrow != arrow)
+                return true;
+        }
+
+        return false;
+    }
+
+    public void ArrowCleared()
+    {
+        if (levelCompleted || gameOver)
+            return;
+
+        remainingArrows = Mathf.Max(remainingArrows - 1, 0);
+
+        Debug.Log("Remaining arrows: " + remainingArrows);
+
+        if (remainingArrows == 0)
+        {
+            levelCompleted = true;
+
+            Debug.Log("LEVEL " + currentLevel + " COMPLETED!");
+
+            if (levelCompletePanel != null)
+                levelCompletePanel.SetActive(true);
+        }
+    }
+
+    private void HandleGameOver()
+    {
+        if (gameOver || levelCompleted)
+            return;
+
+        gameOver = true;
+
+        Debug.Log("Displaying Game Over Panel.");
+
+        if (gameOverPanel != null)
+            gameOverPanel.SetActive(true);
+    }
+
+    public void NextLevel()
+    {
+        if (!levelCompleted)
+            return;
+
+        if (currentLevel == 1)
+        {
+            PlayerPrefs.SetInt("CurrentLevel", 2);
+            PlayerPrefs.Save();
+
+            currentLevel = 2;
+
+            if (level1Root != null)
+                level1Root.SetActive(false);
+
+            if (level2Root != null)
+                level2Root.SetActive(true);
+
+            levelCompleted = false;
+            gameOver = false;
+
+            if (levelCompletePanel != null)
+                levelCompletePanel.SetActive(false);
+
+            if (gameOverPanel != null)
+                gameOverPanel.SetActive(false);
+
+            if (livesManager != null)
+                livesManager.ResetLives();
+
+            UpdateLevelText();
+            CountArrows();
+
+            Debug.Log("Starting Level 2. Arrows: " + remainingArrows);
+        }
+        else
+        {
+            GoToHome();
+        }
+    }
+
+    public void RetryLevel()
+    {
+        SceneManager.LoadScene(
+            SceneManager.GetActiveScene().buildIndex
+        );
+    }
+
+    public void GoToHome()
+    {
+        PlayerPrefs.SetInt("CurrentLevel", 1);
+        PlayerPrefs.Save();
+
+        SceneManager.LoadScene("Home");
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+            Instance = null;
+    }
+}
