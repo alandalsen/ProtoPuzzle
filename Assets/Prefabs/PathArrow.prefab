@@ -141,6 +141,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PathArrow
   lineRenderer: {fileID: 633934140972793026}
   arrowHead: {fileID: 3150485865441424746}
+  clearedColor: {r: 0.14640439, g: 0.41912952, b: 0.8867924, a: 1}
+  collidedColor: {r: 0.8018868, g: 0.18180223, b: 0.17021184, a: 1}
   pathPoints:
   - {x: 0, y: 0}
   - {x: 0, y: 2}
@@ -149,9 +151,6 @@ MonoBehaviour:
   colliderRadius: 0.03
   movementSpeed: 8
   extraExitDistance: 10
-  blockedMoveDistance: 0.12
-  blockedAnimationDuration: 0.15
-  blockedShakeDistance: 0.04
 --- !u!68 &9070842163274163461
 EdgeCollider2D:
   m_ObjectHideFlags: 0

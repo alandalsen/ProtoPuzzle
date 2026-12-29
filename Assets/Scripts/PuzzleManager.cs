@@ -19,6 +19,17 @@ public class PuzzleManager : MonoBehaviour
     [SerializeField] private GameObject levelCompletePanel;
     [SerializeField] private TMP_Text levelText;
 
+    [Header("Level Complete UI")]
+    [SerializeField] private TMP_Text lastLevelMessageText;
+    [SerializeField] private TMP_Text nextLevelButtonText;
+    [SerializeField] private GameObject nextLevelButton;
+    [SerializeField] private GameObject homeButton;
+
+    [Header("Audio")]
+    [SerializeField] private AudioSource audioSource;
+    [SerializeField] private AudioClip arrowClickSound;
+    [SerializeField] private AudioClip arrowCollisionSound;
+
     [Header("Detection")]
     [SerializeField] private float raycastDistance = 100f;
     [SerializeField] private float collisionCheckSpacing = 0.05f;
@@ -32,6 +43,8 @@ public class PuzzleManager : MonoBehaviour
 
     private GameObject ActiveLevelRoot =>
         currentLevel == 1 ? level1Root : level2Root;
+
+    private bool IsLastLevel => currentLevel >= 2;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetInstance()
@@ -119,7 +132,6 @@ public class PuzzleManager : MonoBehaviour
         if (levelCompleted || gameOver)
             return;
 
-        // Android touchscreen input.
         if (Touchscreen.current != null &&
             Touchscreen.current.primaryTouch.press.wasPressedThisFrame)
         {
@@ -137,7 +149,6 @@ public class PuzzleManager : MonoBehaviour
             return;
         }
 
-        // Mouse input for Unity Editor testing.
         if (Mouse.current != null &&
             Mouse.current.leftButton.wasPressedThisFrame)
         {
@@ -229,9 +240,15 @@ public class PuzzleManager : MonoBehaviour
             levelCompleted || gameOver)
             return;
 
+        if (audioSource != null && arrowClickSound != null)
+            audioSource.PlayOneShot(arrowClickSound);
+
         if (TryGetCollisionProgress(arrow, out float collisionProgress))
         {
             Debug.Log("Path blocked at progress: " + collisionProgress);
+
+            if (audioSource != null && arrowCollisionSound != null)
+                audioSource.PlayOneShot(arrowCollisionSound);
 
             arrow.PlayBlockedAnimation(collisionProgress);
 
@@ -258,7 +275,6 @@ public class PuzzleManager : MonoBehaviour
         PathArrow[] allArrows =
             ActiveLevelRoot.GetComponentsInChildren<PathArrow>();
 
-        // Check the moving arrow at successive positions along its exit.
         float progress = 0f;
         float maxProgress = movingArrow.TotalMovementDistance;
 
@@ -347,17 +363,10 @@ public class PuzzleManager : MonoBehaviour
         if (SegmentsIntersect(a, b, c, d))
             return 0f;
 
-        float distance1 =
-            DistancePointToSegment(a, c, d);
-
-        float distance2 =
-            DistancePointToSegment(b, c, d);
-
-        float distance3 =
-            DistancePointToSegment(c, a, b);
-
-        float distance4 =
-            DistancePointToSegment(d, a, b);
+        float distance1 = DistancePointToSegment(a, c, d);
+        float distance2 = DistancePointToSegment(b, c, d);
+        float distance3 = DistancePointToSegment(c, a, b);
+        float distance4 = DistancePointToSegment(d, a, b);
 
         return Mathf.Min(
             distance1,
@@ -373,7 +382,6 @@ public class PuzzleManager : MonoBehaviour
         Vector2 end)
     {
         Vector2 segment = end - start;
-
         float lengthSquared = segment.sqrMagnitude;
 
         if (lengthSquared == 0f)
@@ -403,7 +411,7 @@ public class PuzzleManager : MonoBehaviour
 
         float t =
             ((c.x - a.x) * (d.y - c.y) -
-             (c.y - a.y) * (d.x - c.x)) / denominator;
+             (c.y - a.y) * (d.x - a.x)) / denominator;
 
         float u =
             ((c.x - a.x) * (b.y - a.y) -
@@ -428,9 +436,36 @@ public class PuzzleManager : MonoBehaviour
 
             Debug.Log("LEVEL " + currentLevel + " COMPLETED!");
 
+            UpdateLevelCompleteUI();
+
             if (levelCompletePanel != null)
                 levelCompletePanel.SetActive(true);
         }
+    }
+
+    private void UpdateLevelCompleteUI()
+    {
+        bool isLast = IsLastLevel;
+
+        if (lastLevelMessageText != null)
+        {
+            lastLevelMessageText.gameObject.SetActive(isLast);
+
+            if (isLast)
+            {
+                lastLevelMessageText.text =
+                    "Congrats! You've completed all levels.";
+            }
+        }
+
+        if (nextLevelButton != null)
+            nextLevelButton.SetActive(!isLast);
+
+        if (homeButton != null)
+            homeButton.SetActive(true);
+
+        if (nextLevelButtonText != null)
+            nextLevelButtonText.text = "NEXT LEVEL";
     }
 
     private void HandleGameOver()

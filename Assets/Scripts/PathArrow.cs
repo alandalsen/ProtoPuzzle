@@ -12,6 +12,10 @@ public class PathArrow : MonoBehaviour
     [SerializeField] private LineRenderer lineRenderer;
     [SerializeField] private Transform arrowHead;
 
+    [Header("Feedback Colours")]
+    [SerializeField] private Color clearedColor = new Color32(0, 68, 97, 255); // #004461
+    [SerializeField] private Color collidedColor = new Color32(136, 0, 21, 255); // #880015
+
     [Header("Path Points (Local Coordinates)")]
     [SerializeField] private Vector2[] pathPoints =
     {
@@ -172,6 +176,8 @@ public class PathArrow : MonoBehaviour
         if (isMoving || !Application.isPlaying)
             return;
 
+        SetArrowColor(clearedColor);
+
         StartCoroutine(ExitAnimation(onComplete));
     }
 
@@ -180,7 +186,27 @@ public class PathArrow : MonoBehaviour
         if (isMoving || !Application.isPlaying)
             return;
 
+        SetArrowColor(collidedColor);
+
         StartCoroutine(BlockedAnimation(collisionProgress));
+    }
+
+    private void SetArrowColor(Color color)
+    {
+        if (lineRenderer != null)
+        {
+            lineRenderer.startColor = color;
+            lineRenderer.endColor = color;
+        }
+
+        if (arrowHead != null)
+        {
+            SpriteRenderer headRenderer =
+                arrowHead.GetComponent<SpriteRenderer>();
+
+            if (headRenderer != null)
+                headRenderer.color = color;
+        }
     }
 
     private IEnumerator BlockedAnimation(float collisionProgress)
