@@ -13,8 +13,8 @@ public class PathArrow : MonoBehaviour
     [SerializeField] private Transform arrowHead;
 
     [Header("Feedback Colours")]
-    [SerializeField] private Color clearedColor = new Color32(0, 68, 97, 255); // #004461
-    [SerializeField] private Color collidedColor = new Color32(136, 0, 21, 255); // #880015
+    [SerializeField] private Color clearedColor = new Color32(0, 68, 97, 255);
+    [SerializeField] private Color collidedColor = new Color32(136, 0, 21, 255);
 
     [Header("Path Points (Local Coordinates)")]
     [SerializeField] private Vector2[] pathPoints =
@@ -62,6 +62,42 @@ public class PathArrow : MonoBehaviour
     {
         if (!Application.isPlaying)
             UpdateVisual();
+    }
+
+    // Receives a path calculated from the LevelData grid coordinates.
+    public void SetPathFromWorldPoints(Vector3[] worldPoints)
+    {
+        if (worldPoints == null || worldPoints.Length < 2)
+        {
+            Debug.LogError("PathArrow received an invalid path.", this);
+            return;
+        }
+
+        transform.position = worldPoints[0];
+
+        pathPoints = new Vector2[worldPoints.Length];
+
+        for (int i = 0; i < worldPoints.Length; i++)
+        {
+            Vector3 localPoint = transform.InverseTransformPoint(worldPoints[i]);
+
+            pathPoints[i] = new Vector2(localPoint.x, localPoint.y);
+        }
+
+        cumulativeDistances = null;
+
+        UpdateVisual();
+
+        if (pathCollider != null)
+            pathCollider.enabled = true;
+
+        if (lineRenderer != null)
+            lineRenderer.enabled = true;
+
+        if (arrowHead != null)
+            arrowHead.gameObject.SetActive(true);
+
+        SetArrowColor(Color.white);
     }
 
     public void UpdateVisual()
@@ -215,7 +251,6 @@ public class PathArrow : MonoBehaviour
 
         collisionProgress = Mathf.Max(0f, collisionProgress);
 
-        // Move forward to the obstruction.
         float progress = 0f;
 
         while (progress < collisionProgress)
@@ -230,7 +265,6 @@ public class PathArrow : MonoBehaviour
             yield return null;
         }
 
-        // Retrace the same path back to the starting position.
         while (progress > 0f)
         {
             progress = Mathf.MoveTowards(

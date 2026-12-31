@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
@@ -9,12 +8,17 @@ public class PuzzleManager : MonoBehaviour
 {
     public static PuzzleManager Instance { get; private set; }
 
-    [Header("Level Roots")]
-    [SerializeField] private GameObject level1Root;
-    [SerializeField] private GameObject level2Root;
+    [Header("Level Data")]
+    [SerializeField] private LevelData[] levels;
+    [SerializeField] private BoardGrid boardGrid;
+    [SerializeField] private PathArrow pathArrowPrefab;
+
+    [Header("Spawn Settings")]
+    [SerializeField] private Transform spawnedArrowsRoot;
 
     [Header("References")]
     [SerializeField] private LivesManager livesManager;
+    [SerializeField] private PuzzleViewportController viewportController;
     [SerializeField] private GameObject gameOverPanel;
     [SerializeField] private GameObject levelCompletePanel;
     [SerializeField] private TMP_Text levelText;
@@ -41,10 +45,10 @@ public class PuzzleManager : MonoBehaviour
     private bool levelCompleted;
     private bool gameOver;
 
-    private GameObject ActiveLevelRoot =>
-        currentLevel == 1 ? level1Root : level2Root;
+    private Transform ActiveLevelRoot => spawnedArrowsRoot;
 
-    private bool IsLastLevel => currentLevel >= 2;
+    private bool IsLastLevel =>
+        levels == null || currentLevel >= levels.Length;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetInstance()
@@ -65,14 +69,13 @@ public class PuzzleManager : MonoBehaviour
 
         currentLevel = PlayerPrefs.GetInt("CurrentLevel", 1);
 
-        if (currentLevel < 1 || currentLevel > 2)
-            currentLevel = 1;
+        if (levels == null || levels.Length == 0)
+        {
+            Debug.LogError("No LevelData assets assigned to PuzzleManager.");
+            return;
+        }
 
-        if (level1Root != null)
-            level1Root.SetActive(currentLevel == 1);
-
-        if (level2Root != null)
-            level2Root.SetActive(currentLevel == 2);
+        currentLevel = Mathf.Clamp(currentLevel, 1, levels.Length);
     }
 
     private void OnEnable()
@@ -95,17 +98,125 @@ public class PuzzleManager : MonoBehaviour
         if (levelCompletePanel != null)
             levelCompletePanel.SetActive(false);
 
-        UpdateLevelText();
-        CountArrows();
+        if (boardGrid == null)
+        {
+            Debug.LogError("BoardGrid reference is missing!");
+            return;
+        }
 
-        Debug.Log("Starting Level " + currentLevel);
-        Debug.Log("Path arrows on board: " + remainingArrows);
+        if (pathArrowPrefab == null)
+        {
+            Debug.LogError("PathArrow prefab reference is missing!");
+            return;
+        }
 
-        if (remainingArrows == 0)
-            Debug.LogWarning("No PathArrow objects found!");
+        CreateSpawnRoot();
+        LoadCurrentLevel();
 
         if (livesManager == null)
             Debug.LogWarning("LivesManager reference is missing!");
+
+        if (viewportController == null)
+            Debug.LogWarning("PuzzleViewportController reference is missing!");
+    }
+
+    private void CreateSpawnRoot()
+    {
+        if (spawnedArrowsRoot != null)
+            return;
+
+        GameObject root = new GameObject("RuntimeArrows");
+        root.transform.SetParent(boardGrid.transform, false);
+        spawnedArrowsRoot = root.transform;
+    }
+
+    private void LoadCurrentLevel()
+    {
+        if (levels == null ||
+            currentLevel < 1 ||
+            currentLevel > levels.Length)
+        {
+            Debug.LogError("Requested level does not exist.");
+            return;
+        }
+
+        LevelData levelData = levels[currentLevel - 1];
+
+        if (levelData == null)
+        {
+            Debug.LogError($"Level Data at index {currentLevel - 1} is missing.");
+            return;
+        }
+
+        // Configure the board using this level's dimensions.
+        boardGrid.ConfigureBoard(
+            levelData.boardWidth,
+            levelData.boardHeight
+        );
+
+        // Refresh the camera viewport and fit the board.
+        if (viewportController != null)
+            viewportController.RefreshBoardView();
+
+        ClearSpawnedArrows();
+
+        levelCompleted = false;
+        gameOver = false;
+
+        UpdateLevelText();
+
+        if (levelData.arrows == null || levelData.arrows.Count == 0)
+        {
+            remainingArrows = 0;
+            Debug.LogWarning($"Level {currentLevel} contains no arrows.");
+            return;
+        }
+
+        foreach (ArrowPathData arrowData in levelData.arrows)
+        {
+            if (arrowData == null ||
+                arrowData.pathPoints == null ||
+                arrowData.pathPoints.Count < 2)
+            {
+                Debug.LogWarning("Skipped an arrow with an invalid path.");
+                continue;
+            }
+
+            Vector3[] worldPoints =
+                new Vector3[arrowData.pathPoints.Count];
+
+            for (int i = 0; i < arrowData.pathPoints.Count; i++)
+            {
+                worldPoints[i] =
+                    boardGrid.CellToWorld(arrowData.pathPoints[i]);
+            }
+
+            PathArrow newArrow =
+                Instantiate(pathArrowPrefab, spawnedArrowsRoot);
+
+            newArrow.name = string.IsNullOrWhiteSpace(arrowData.arrowName)
+                ? "Arrow"
+                : arrowData.arrowName;
+
+            newArrow.SetPathFromWorldPoints(worldPoints);
+        }
+
+        CountArrows();
+
+        Debug.Log(
+            $"Loaded Level {currentLevel}: {remainingArrows} arrows spawned."
+        );
+    }
+
+    private void ClearSpawnedArrows()
+    {
+        if (spawnedArrowsRoot == null)
+            return;
+
+        for (int i = spawnedArrowsRoot.childCount - 1; i >= 0; i--)
+        {
+            Destroy(spawnedArrowsRoot.GetChild(i).gameObject);
+        }
     }
 
     private void UpdateLevelText()
@@ -119,7 +230,6 @@ public class PuzzleManager : MonoBehaviour
         if (ActiveLevelRoot == null)
         {
             remainingArrows = 0;
-            Debug.LogError("Active level root is not assigned!");
             return;
         }
 
@@ -221,7 +331,6 @@ public class PuzzleManager : MonoBehaviour
         Vector2 end)
     {
         Vector2 segment = end - start;
-
         float lengthSquared = segment.sqrMagnitude;
 
         if (lengthSquared == 0f)
@@ -411,7 +520,7 @@ public class PuzzleManager : MonoBehaviour
 
         float t =
             ((c.x - a.x) * (d.y - c.y) -
-             (c.y - a.y) * (d.x - a.x)) / denominator;
+             (c.y - a.y) * (d.x - c.x)) / denominator;
 
         float u =
             ((c.x - a.x) * (b.y - a.y) -
@@ -452,10 +561,8 @@ public class PuzzleManager : MonoBehaviour
             lastLevelMessageText.gameObject.SetActive(isLast);
 
             if (isLast)
-            {
                 lastLevelMessageText.text =
                     "Congrats! You've completed all levels.";
-            }
         }
 
         if (nextLevelButton != null)
@@ -486,21 +593,12 @@ public class PuzzleManager : MonoBehaviour
         if (!levelCompleted)
             return;
 
-        if (currentLevel == 1)
+        if (currentLevel < levels.Length)
         {
-            PlayerPrefs.SetInt("CurrentLevel", 2);
+            currentLevel++;
+
+            PlayerPrefs.SetInt("CurrentLevel", currentLevel);
             PlayerPrefs.Save();
-
-            currentLevel = 2;
-
-            if (level1Root != null)
-                level1Root.SetActive(false);
-
-            if (level2Root != null)
-                level2Root.SetActive(true);
-
-            levelCompleted = false;
-            gameOver = false;
 
             if (levelCompletePanel != null)
                 levelCompletePanel.SetActive(false);
@@ -511,10 +609,9 @@ public class PuzzleManager : MonoBehaviour
             if (livesManager != null)
                 livesManager.ResetLives();
 
-            UpdateLevelText();
-            CountArrows();
+            LoadCurrentLevel();
 
-            Debug.Log("Starting Level 2. Arrows: " + remainingArrows);
+            Debug.Log($"Starting Level {currentLevel}.");
         }
         else
         {
